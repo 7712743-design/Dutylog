@@ -702,7 +702,7 @@ body.evac-open > .hdr, body.evac-open > .wrap { display: none !important; }
 <div id="keyModal" style="position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:10000">
   <div style="background:#fff;border-radius:14px;padding:18px;width:min(90vw,360px)">
     <b style="font-size:17px">值周日誌</b>
-    <p id="keyMsg" style="font-size:14px;color:#5a4000;margin:8px 0">請輸入安全碼（只需要輸入一次，這支手機會記住）</p>
+    <p id="keyMsg" style="font-size:14px;color:#5a4000;margin:8px 0">請輸入安全碼（每次打開都需要輸入）</p>
     <input id="keyInput" type="password" autocomplete="off" style="width:100%;font-size:17px;padding:9px;border:1px solid #c8b99a;border-radius:8px">
     <button class="btn-save" style="width:100%;margin-top:10px" onclick="saveKey()">確 定</button>
   </div>
@@ -710,7 +710,7 @@ body.evac-open > .hdr, body.evac-open > .wrap { display: none !important; }
 <script>
 /* ── 獨立網頁版（GitHub）：透過網址呼叫 Google Apps Script，不需要登入 Google，不受多帳號影響 ── */
 var API_URL = 'https://script.google.com/macros/s/AKfycbzOfkktuBcIethBWwHez-jttPXE-Vn37_8I8Rl8wSwiFDanbVohXYHKE9X0WSovw43r/exec';
-function appKey() { try { return localStorage.getItem('dl_key') || ''; } catch (e) { return ''; } }
+function appKey() { try { return sessionStorage.getItem('dl_key') || ''; } catch (e) { return ''; } }
 function showKeyPrompt(msg) {
   if (msg) document.getElementById('keyMsg').textContent = msg;
   document.getElementById('keyModal').style.display = 'flex';
@@ -719,7 +719,7 @@ function showKeyPrompt(msg) {
 function saveKey() {
   var v = document.getElementById('keyInput').value.trim();
   if (!v) return;
-  try { localStorage.setItem('dl_key', v); } catch (e) {}
+  try { sessionStorage.setItem('dl_key', v); } catch (e) {}
   location.reload();
 }
 function callServer(fn, args) {
@@ -761,6 +761,7 @@ var google = { script: {
     cb({ parameter: p });
   } }
 } };
+try { localStorage.removeItem('dl_key'); } catch (e) {} // 舊版會記住安全碼，這裡清掉
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function() {});
 </script>
 <script>
