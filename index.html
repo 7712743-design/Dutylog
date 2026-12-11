@@ -486,7 +486,7 @@ body.evac-open > .hdr, body.evac-open > .wrap { display: none !important; }
       <button onclick="shiftDate(-1)">◀ 前一日</button>
       <button onclick="shiftDate(1)">後一日 ▶</button>
       <button onclick="goToday()">今日</button>
-      <button onclick="syncAll(false)" style="background:#e8f2ec;border-color:#9cc5ae;color:#2d6a4f;font-weight:600;">🔄 同步交通車／晨光</button>
+      <button onclick="syncAll(false)" style="background:#e8f2ec;border-color:#9cc5ae;color:#2d6a4f;font-weight:600;">🔄 同步交通車／晨光／體溫</button>
     </div>
     <div class="weekday" id="weekdayLbl"></div>
     <span id="autoState" style="width:100%;font-size:12px;color:#888;"></span>
@@ -1671,9 +1671,37 @@ function applyMorning(d, silent) {
   if (!d.list || !d.list.length) { if (!silent) notify('☀ 這天晨光報到還沒有資料'); return; }
   notify('☀ 晨光報到 ' + d.list.length + ' 人' + (abn.length ? '，⚠ 體溫異常：' + abn.join('、') + '（請確認）' : ''));
 }
+/* ── 工作人員體溫連動 ──
+   今天還沒登記體溫的工作人員，一律列為請假；登記後自動移除。值周日誌不顯示體溫。
+   兼職人員不在值周日誌名單，略過。手動改過的人，要等他的登記狀態有變化才會再被改。 */
+var staffTempPrev = null;
+function importStaffTemp(silent) {
+  var date = document.getElementById('logDate').value;
+  if (date !== todayStr()) return; // 只處理今天，舊日誌不動
+  google.script.run.withSuccessHandler(function(d) {
+    if (date !== document.getElementById('logDate').value || !recReady) return;
+    var reg = {};
+    Object.keys(d.records || {}).forEach(function(n) { if (STAFF.indexOf(n) !== -1) reg[n] = true; });
+    var prev = staffTempPrev, changed = [], added = 0, removed = 0;
+    STAFF.forEach(function(n) {
+      var now = !!reg[n];
+      if (prev && !!prev[n] === now) return;
+      var i = staffLeave.indexOf(n);
+      if (now && i !== -1) { staffLeave.splice(i, 1); removed++; }
+      if (!now && i === -1) { staffLeave.push(n); added++; }
+    });
+    staffTempPrev = reg;
+    if (added || removed) {
+      fillStaffNum(); renderStaffLeave(); markDirty();
+      if (!silent || prev) notify('🌡 依體溫登記更新工作人員請假：' + (removed ? '已到 ' + removed + ' 人' : '') + (added && removed ? '、' : '') + (added ? '未登記列請假 ' + added + ' 人' : ''));
+    }
+  }).withFailureHandler(function(e) { if (!silent) alert('讀取工作人員體溫失敗\n' + (e && e.message ? e.message : '')); })
+    .getStaffTemp(date);
+}
 function syncAll(silent) {
   if (typeof importShuttle === 'function') importShuttle(silent);
   importMorning(silent);
+  importStaffTemp(silent);
 }
 // 主畫面開著且日期是今天時，每 60 秒自動同步交通車與晨光報到
 setInterval(function() {
@@ -1731,7 +1759,7 @@ function openDate(date, toast) {
   document.getElementById('staffNum').value = '';
   document.getElementById('notesTA').value = '';
   document.getElementById('dutyStaff').value = '';
-  staffLeave = []; shuttleRode = {}; morningMark = {};
+  staffLeave = []; shuttleRode = {}; morningMark = {}; staffTempPrev = null;
   renderStaffLeave(); renderChips();
   setAutoState('讀取中…');
   google.script.run.withSuccessHandler(function(rec) {
