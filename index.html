@@ -453,6 +453,7 @@ body.evac-open > .hdr, body.evac-open > .wrap { display: none !important; }
 .ev-p button { min-width: 96px; min-height: 52px; font-size: 16px; border-radius: 8px; border: 2px solid #bbb; background: white; color: black; font-family: inherit; }
 .ev-p button.out { background: #2e7d32; border-color: #2e7d32; color: white; }
 .ev-p button.wait { background: #c62828; border-color: #c62828; color: white; font-weight: 700; }
+.ev-p button.notemp { background: #fff; color: #c62828; border: 2px dashed #c62828; }
 .ev-p button.leave, .ev-p button.none, .ev-p button.absent { background: #eee; color: #777; border-style: dashed; }
 .ev-p select { font-size: 16px; max-width: 110px; }
 </style>
@@ -579,7 +580,7 @@ body.evac-open > .hdr, body.evac-open > .wrap { display: none !important; }
       <span style="font-size:12px;color:#888;" id="staffLeaveCount"></span>
     </div>
     <div class="card-body">
-      <p style="font-size:12px;color:#888;margin-bottom:8px;">點名字選擇：正常出勤、全天請假或早退。9:00 前沒量體溫的人會先列為全天請假；有量體溫的人會自動取消請假（來了又要離開請用「早退」）</p>
+      <p style="font-size:12px;color:#888;margin-bottom:8px;">點名字選擇：正常出勤、全天請假或早退。沒量體溫的人會先列為請假（未量體溫）；有量體溫的人會自動取消請假（來了又要離開請用「早退」）</p>
       <div class="chips" id="staffChips"></div>
       <div id="tempRemind" style="font-size:13px;margin-top:8px;font-weight:600;"></div>
     </div>
@@ -1391,6 +1392,8 @@ function stateOf(zone, name) {
   if (s) return s;
   if (zone === '外聘') return 'none';
   if (isAbsent(name)) return 'leave';
+  // 工作人員還沒量體溫：紅色虛線框「未到班」，提醒確認
+  if (ev.staffRegOk && STAFF.indexOf(name) !== -1 && (ev.staffReg || []).indexOf(name) === -1) return 'notemp';
   // 沒有交通車／晨光報到紀錄的服務使用者，預設未到班
   if (ev.arrivedOk && isServiceUser(zone, name) && !isArrived(name)) return 'absent';
   return '';
@@ -1399,13 +1402,13 @@ function nextState(zone, name) {
   var st = stateOf(zone, name);
   if (st === 'none') return 'here';
   if (st === '' || st === 'here' || st === 'leave') return 'out';
-  if (st === 'absent' && !markOf(name).s) return 'out'; // 預設的未到班，點一下就是已撤離
+  if ((st === 'absent' || st === 'notemp') && !markOf(name).s) return 'out'; // 預設的未到班，點一下就是已撤離
   if (st === 'out') return 'wait';
   if (st === 'wait' && zone !== '外聘') return 'absent';
   return '';
 }
 function renderEvac() {
-  var tot = { all: 0, out: 0, wait: 0, unk: 0 }, box = document.getElementById('evZones');
+  var tot = { all: 0, out: 0, wait: 0, unk: 0 }, box = document.getElementById('evZones'), noTemp = [];
   var rows = {}, waiting = {};
   PLACES.forEach(function(p) { waiting[p] = []; });
   box.innerHTML = '';
@@ -1415,7 +1418,7 @@ function renderEvac() {
     var list = el('div', undefined, 'ev-list');
     z[1].forEach(function(name) {
       var st = stateOf(zone, name), cell = el('div', undefined, 'ev-p');
-      var label = { out: '✓ 已撤離', wait: '‼ 待救援', leave: '請假', none: '未到班', absent: '未到班' }[st] || '未確認';
+      var label = { out: '✓ 已撤離', wait: '‼ 待救援', leave: '請假', none: '未到班', absent: '未到班', notemp: '未到班？' }[st] || '未確認';
       var b = el('button', name, st);
       b.appendChild(el('br')); b.appendChild(el('small', label + (evPending[name] ? ' ⏳' : '')));
       b.onclick = function() { setEv(name, nextState(zone, name), zone === '外聘' ? '' : zone); };
@@ -1430,7 +1433,8 @@ function renderEvac() {
         (waiting[key] = waiting[key] || []).push(name);
       }
       list.appendChild(cell);
-      if (st === 'leave' || st === 'none' || st === 'absent') return;
+      if (st === 'notemp') noTemp.push(name);
+      if (st === 'leave' || st === 'none' || st === 'absent' || st === 'notemp') return;
       c.all++; tot.all++;
       if (st === 'out') { c.out++; tot.out++; }
       else if (st === 'wait') tot.wait++;
@@ -1445,6 +1449,11 @@ function renderEvac() {
   document.getElementById('evUnk').textContent = tot.unk;
   var sum = document.getElementById('evSummary');
   sum.innerHTML = '';
+  if (noTemp.length) {
+    var warn = el('div', '⚠ 紅色虛線框的工作人員今天沒有量體溫，請確認是否到班：' + noTemp.join('、') + '（在現場就點一下改為已撤離）');
+    warn.style.cssText = 'background:#fdecea;color:#c62828;border:2px dashed #c62828;border-radius:8px;padding:8px 10px;margin-bottom:8px;font-weight:700;font-size:14px';
+    sum.appendChild(warn);
+  }
   var places = Object.keys(waiting).filter(function(p) { return waiting[p].length; });
   sum.appendChild(table(['待救援位置', '人數', '姓名'], places.length ? places.map(function(p) {
     return [p, waiting[p].length, waiting[p].join('、')];
@@ -1476,6 +1485,7 @@ function showSync() {
 }
 function applyEvac(data) {
   if (data.arrived === undefined) { data.arrived = ev.arrived; data.arrivedOk = ev.arrivedOk; } // 送出結果不含報到資料，沿用上次
+  if (data.staffReg === undefined) { data.staffReg = ev.staffReg; data.staffRegOk = ev.staffRegOk; }
   ev = data; evLast = Date.now(); evError = ''; renderEvac(); showSync();
 }
 function pollEvac() {
@@ -1736,7 +1746,7 @@ function importStaffTemp(silent) {
     var reg = {};
     Object.keys(d.records || {}).forEach(function(n) { if (STAFF.indexOf(n) !== -1) reg[n] = true; });
     tempReg = reg;
-    var changed = [], after9 = hhmm() >= TEMP_REMIND_AT;
+    var changed = [], abs = d.absences || {};
     STAFF.forEach(function(n) { // 體溫 APP 那邊清除了早退 → 這裡由 APP 帶入的早退也一起拿掉
       var x = staffLeaveInfo[n];
       if (x && x.type === '早退' && /工作人員體溫 APP/.test(x.note || '') && !(d.leaves || {})[n]) {
@@ -1750,10 +1760,18 @@ function importStaffTemp(silent) {
         if (x && x.type === '全天') { setLeave(n, null); changed.push(n + ' 已量體溫，取消請假'); }
         return;
       }
-      // 9:00 前沒量體溫：先列為全天請假（同一人一天只自動設定一次，值周人員改過就不再覆蓋）
-      if (after9 && !x && !tempAutoApplied[date + '|' + n]) {
+      if (abs[n]) { // 在體溫 APP 登記請假 → 全天請假（撤離清點會扣除）
+        if (!x || x.auto) { setLeave(n, { type: '全天', time: '', note: '工作人員體溫 APP 登記請假' }); changed.push(n + ' 請假'); }
+        return;
+      }
+      if (x && x.type === '全天' && /工作人員體溫 APP 登記請假/.test(x.note || '')) { // APP 那邊取消了請假
+        setLeave(n, null); x = null; changed.push(n + ' 取消請假');
+        delete tempAutoApplied[date + '|' + n];
+      }
+      // 沒量體溫：先列為全天請假（同一人一天只自動設定一次，值周人員改過就不再覆蓋）
+      if (!x && !tempAutoApplied[date + '|' + n]) {
         tempAutoApplied[date + '|' + n] = true;
-        setLeave(n, { type: '全天', time: '', note: '9:00 前未量體溫，系統先列為請假', auto: true });
+        setLeave(n, { type: '全天', time: '', note: '未量體溫，系統先列為請假', auto: true });
         changed.push(n + ' 未量體溫');
       }
     });
@@ -1788,11 +1806,8 @@ function renderTempRemind() {
   if (!tempReg) { box.textContent = '🌡 讀取工作人員體溫中…'; box.style.color = '#888'; return; }
   var auto = STAFF.filter(function(n) { return staffLeaveInfo[n] && staffLeaveInfo[n].auto; });
   var done = STAFF.filter(function(n) { return tempReg[n]; }).length;
-  if (hhmm() < TEMP_REMIND_AT) {
-    box.textContent = '🌡 已量體溫 ' + done + ' / ' + STAFF.length + ' 人（9:00 後未量的人會先列為全天請假）';
-    box.style.color = '#888';
-  } else if (auto.length) {
-    box.textContent = '⚠ 9:00 前未量體溫，已先列為全天請假：' + auto.join('、') + '（量體溫後會自動改回出席）';
+  if (auto.length) {
+    box.textContent = '⚠ 未量體溫，已先列為請假：' + auto.join('、') + '（量體溫後會自動改回出席；撤離清點會以紅色虛線框提醒確認）';
     box.style.color = '#b5451b';
   } else {
     box.textContent = '✓ 已量體溫 ' + done + ' / ' + STAFF.length + ' 人';
