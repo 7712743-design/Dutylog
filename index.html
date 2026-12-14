@@ -579,8 +579,9 @@ body.evac-open > .hdr, body.evac-open > .wrap { display: none !important; }
       <span style="font-size:12px;color:#888;" id="staffLeaveCount"></span>
     </div>
     <div class="card-body">
-      <p style="font-size:12px;color:#888;margin-bottom:8px;">點選今天請假的工作人員，按「儲存」後撤離清點會扣除</p>
+      <p style="font-size:12px;color:#888;margin-bottom:8px;">點名字選擇：全天、上午、下午請假或早退。撤離清點會依現在時間自動扣除不在的人</p>
       <div class="chips" id="staffChips"></div>
+      <div id="tempRemind" style="font-size:13px;margin-top:8px;font-weight:600;"></div>
     </div>
   </div>
 
@@ -1095,6 +1096,7 @@ function buildRec() {
     staffCount: sv !== '' ? parseInt(sv, 10) : null,
     attend: TOTAL - sickNames.length - perNames.length,
     staffLeave: staffLeave.slice(),
+    staffLeaveInfo: JSON.parse(JSON.stringify(staffLeaveInfo)),
     notes: document.getElementById('notesTA').value,
     dutyStaff: document.getElementById('dutyStaff').value.trim(),
     savedAt: new Date().toISOString()
@@ -1147,7 +1149,10 @@ function applyRec(rec) {
   document.getElementById('staffNum').value = rec.staffCount != null ? rec.staffCount : '';
   document.getElementById('notesTA').value = rec.notes || '';
   document.getElementById('dutyStaff').value = rec.dutyStaff || '';
-  staffLeave = (rec.staffLeave || []).slice();
+  staffLeaveInfo = {};
+if (rec.staffLeaveInfo) Object.keys(rec.staffLeaveInfo).forEach(function(n) { staffLeaveInfo[n] = rec.staffLeaveInfo[n]; });
+else (rec.staffLeave || []).forEach(function(n) { staffLeaveInfo[n] = { type: '全天', time: '', note: '' }; }); // 舊資料都當全天
+staffLeave = Object.keys(staffLeaveInfo);
   renderStaffLeave();
   renderChips();
 }
@@ -1547,30 +1552,74 @@ function closeEvac() {
 window.addEventListener('beforeunload', function(e) { if (evQueue.length) { e.preventDefault(); e.returnValue = ''; } });
 if (google.script.url) google.script.url.getLocation(function(loc) { if (loc.parameter.page === 'evac') openEvac(); });
 
-/* ── 工作人員請假 ── */
+/* ── 工作人員請假：全天／上午／下午／早退 ──
+   staffLeaveInfo：姓名 → { type: '全天'|'上午'|'下午'|'早退', time: '13:40'（早退時間）, note }
+   staffLeave：有請假的人（相容舊資料與舊畫面） */
 var STAFF = ["盧秀華", "林欣汶", "陳芳儀", "黃佳琪", "蔡靜梅", "謝莉納", "周明珠", "林怡秀", "施宜瑩", "許勝順", "陳宥綸", "蔣麗兒", "陳淑梅", "黃巧羽", "施佩君", "洪昇諭", "楊學書", "林佳亨"];
-var staffLeave = [];
+var staffLeave = [], staffLeaveInfo = {};
+function leaveText(x) {
+  if (!x) return '';
+  if (x.type === '早退') return '早退' + (x.time || '');
+  return { 全天: '請假', 上午: '上午假', 下午: '下午假' }[x.type] || '請假';
+}
+function setLeave(name, info) {
+  if (info) staffLeaveInfo[name] = info; else delete staffLeaveInfo[name];
+  staffLeave = Object.keys(staffLeaveInfo);
+}
 function renderStaffLeave() {
   var box = document.getElementById('staffChips');
   box.innerHTML = '';
+  var cnt = { 全天: 0, 半天: 0, 早退: 0 };
   STAFF.forEach(function(name) {
-    var on = staffLeave.indexOf(name) !== -1;
-    var b = el('button', name + (on ? '（請假）' : ''), 'chip ' + (on ? 'chip-per' : 'chip-default'));
-    b.onclick = function() {
-      if (on) staffLeave.splice(staffLeave.indexOf(name), 1); else staffLeave.push(name);
-      fillStaffNum();
-      renderStaffLeave();
-      markDirty();
-    };
+    var x = staffLeaveInfo[name];
+    if (x) cnt[x.type === '上午' || x.type === '下午' ? '半天' : (x.type === '早退' ? '早退' : '全天')]++;
+    var b = el('button', name + (x ? '（' + leaveText(x) + '）' : ''), 'chip ' + (x ? (x.type === '早退' ? 'chip-sick' : 'chip-per') : 'chip-default'));
+    if (x && x.note) b.title = x.note;
+    b.onclick = function() { openLeaveMenu(name); };
     box.appendChild(b);
   });
-  document.getElementById('staffLeaveCount').textContent = '請假 ' + staffLeave.length + ' 人';
+  document.getElementById('staffLeaveCount').textContent = '全天 ' + cnt.全天 + '・半天 ' + cnt.半天 + '・早退 ' + cnt.早退;
+  renderTempRemind();
 }
+/* 點名字跳出選單 */
+function openLeaveMenu(name) {
+  var cur = staffLeaveInfo[name];
+  var ov = el('div'); ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9000';
+  var box = el('div'); box.style.cssText = 'background:#fff;border-radius:12px;padding:16px;width:min(90vw,320px);display:flex;flex-direction:column;gap:8px';
+  box.appendChild(el('strong', name + '：今天的出勤'));
+  if (cur && cur.note) box.appendChild(el('small', cur.note));
+  var tIn = document.createElement('input'); tIn.type = 'time';
+  tIn.value = cur && cur.time ? cur.time : (function() { var d = new Date(); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); })();
+  tIn.style.cssText = 'font-size:16px;padding:6px;flex:1';
+  function done(info) {
+    setLeave(name, info);
+    document.body.removeChild(ov);
+    fillStaffNum(); renderStaffLeave(); markDirty();
+  }
+  [['正常出勤', null], ['全天請假', '全天'], ['上午請假（下午才來）', '上午'], ['下午請假（中午離開）', '下午']].forEach(function(o) {
+    var b = el('button', o[0], o[1] ? 'btn-sec' : 'btn-save');
+    if (cur && cur.type === o[1]) b.style.borderColor = '#8b4513';
+    b.onclick = function() { done(o[1] ? { type: o[1], time: '', note: '' } : null); };
+    box.appendChild(b);
+  });
+  var row = el('div'); row.style.cssText = 'display:flex;gap:8px;align-items:center';
+  var eb = el('button', '早退，離開時間', 'btn-sec');
+  if (cur && cur.type === '早退') eb.style.borderColor = '#8b4513';
+  eb.onclick = function() { done({ type: '早退', time: tIn.value, note: cur && cur.type === '早退' ? (cur.note || '') : '' }); };
+  row.appendChild(eb); row.appendChild(tIn); box.appendChild(row);
+  var cancel = el('button', '取消', 'btn-sec'); cancel.onclick = function() { document.body.removeChild(ov); };
+  box.appendChild(cancel);
+  ov.appendChild(box);
+  ov.onclick = function(e) { if (e.target === ov) document.body.removeChild(ov); };
+  document.body.appendChild(ov);
+}
+/* 出席人數：扣掉全天請假；半天與早退的人今天有來，算出席 */
 function fillStaffNum() {
-  document.getElementById('staffNum').value = STAFF.length - staffLeave.length;
+  var full = Object.keys(staffLeaveInfo).filter(function(n) { return staffLeaveInfo[n].type === '全天'; }).length;
+  document.getElementById('staffNum').value = STAFF.length - full;
   refreshStats();
 }
-function resetStaffLeave() { staffLeave = []; fillStaffNum(); renderStaffLeave(); }
+function resetStaffLeave() { staffLeave = []; staffLeaveInfo = {}; fillStaffNum(); renderStaffLeave(); }
 
 /* ── 交通車清點連動 ── */
 // 交通車用全名，值周日誌多用名字；字形不同的在這裡對照
@@ -1672,31 +1721,49 @@ function applyMorning(d, silent) {
   notify('☀ 晨光報到 ' + d.list.length + ' 人' + (abn.length ? '，⚠ 體溫異常：' + abn.join('、') + '（請確認）' : ''));
 }
 /* ── 工作人員體溫連動 ──
-   今天還沒登記體溫的工作人員，一律列為請假；登記後自動移除。值周日誌不顯示體溫。
-   兼職人員不在值周日誌名單，略過。手動改過的人，要等他的登記狀態有變化才會再被改。 */
-var staffTempPrev = null;
+   1. 沒量體溫不等於請假：9:00 後仍未登記的人只顯示提醒，由值周人員確認。
+   2. 工作人員體溫 APP 複測發燒並選擇早退 → 自動記為早退（含時間），撤離清點在離開時間後扣除。
+   兼職人員不在值周日誌名單，略過。 */
+var tempReg = null, tempLeaveApplied = {};
+var TEMP_REMIND_AT = '09:00';
 function importStaffTemp(silent) {
   var date = document.getElementById('logDate').value;
-  if (date !== todayStr()) return; // 只處理今天，舊日誌不動
+  if (date !== todayStr()) { tempReg = null; renderTempRemind(); return; } // 只處理今天
   google.script.run.withSuccessHandler(function(d) {
     if (date !== document.getElementById('logDate').value || !recReady) return;
     var reg = {};
     Object.keys(d.records || {}).forEach(function(n) { if (STAFF.indexOf(n) !== -1) reg[n] = true; });
-    var prev = staffTempPrev, changed = [], added = 0, removed = 0;
-    STAFF.forEach(function(n) {
-      var now = !!reg[n];
-      if (prev && !!prev[n] === now) return;
-      var i = staffLeave.indexOf(n);
-      if (now && i !== -1) { staffLeave.splice(i, 1); removed++; }
-      if (!now && i === -1) { staffLeave.push(n); added++; }
+    tempReg = reg;
+    var added = [];
+    Object.keys(d.leaves || {}).forEach(function(n) {
+      if (STAFF.indexOf(n) === -1) return;
+      var lv = d.leaves[n], key = date + '|' + n + '|' + lv.time;
+      if (tempLeaveApplied[key]) return; // 同一筆早退只帶入一次，值周人員改過就不再覆蓋
+      tempLeaveApplied[key] = true;
+      var cur = staffLeaveInfo[n];
+      if (cur && cur.type === '早退' && cur.time === lv.time) return;
+      if (cur && cur.type === '全天') return;
+      setLeave(n, { type: '早退', time: lv.time, note: '發燒 ' + lv.temp + '°C（工作人員體溫 APP）' });
+      added.push(n + ' ' + lv.time + '（' + lv.temp + '°C）');
     });
-    staffTempPrev = reg;
-    if (added || removed) {
-      fillStaffNum(); renderStaffLeave(); markDirty();
-      if (!silent || prev) notify('🌡 依體溫登記更新工作人員請假：' + (removed ? '已到 ' + removed + ' 人' : '') + (added && removed ? '、' : '') + (added ? '未登記列請假 ' + added + ' 人' : ''));
-    }
+    if (added.length) { fillStaffNum(); renderStaffLeave(); markDirty(); notify('🌡 工作人員發燒早退：' + added.join('、')); }
+    else renderTempRemind();
   }).withFailureHandler(function(e) { if (!silent) alert('讀取工作人員體溫失敗\n' + (e && e.message ? e.message : '')); })
     .getStaffTemp(date);
+}
+/* 9:00 後還沒量體溫的提醒（全天請假、上午請假的人不列入） */
+function renderTempRemind() {
+  var box = document.getElementById('tempRemind');
+  if (!box) return;
+  if (!tempReg || hhmm() < TEMP_REMIND_AT) { box.textContent = ''; return; }
+  var am = hhmm() < '12:00';
+  var miss = STAFF.filter(function(n) {
+    var x = staffLeaveInfo[n];
+    if (tempReg[n] || (x && (x.type === '全天' || (x.type === '上午' && am)))) return false;
+    return true;
+  });
+  box.textContent = miss.length ? '⚠ 尚未量體溫：' + miss.join('、') + '（共 ' + miss.length + ' 人，請確認是否到班）' : '✓ 到班的工作人員都已量體溫';
+  box.style.color = miss.length ? '#b5451b' : '#2d6a4f';
 }
 function syncAll(silent) {
   if (typeof importShuttle === 'function') importShuttle(silent);
@@ -1759,7 +1826,7 @@ function openDate(date, toast) {
   document.getElementById('staffNum').value = '';
   document.getElementById('notesTA').value = '';
   document.getElementById('dutyStaff').value = '';
-  staffLeave = []; shuttleRode = {}; morningMark = {}; staffTempPrev = null;
+  staffLeave = []; staffLeaveInfo = {}; shuttleRode = {}; morningMark = {}; tempReg = null; tempLeaveApplied = {};
   renderStaffLeave(); renderChips();
   setAutoState('讀取中…');
   google.script.run.withSuccessHandler(function(rec) {
