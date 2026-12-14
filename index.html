@@ -579,7 +579,7 @@ body.evac-open > .hdr, body.evac-open > .wrap { display: none !important; }
       <span style="font-size:12px;color:#888;" id="staffLeaveCount"></span>
     </div>
     <div class="card-body">
-      <p style="font-size:12px;color:#888;margin-bottom:8px;">點名字選擇：正常出勤、全天請假或早退。9:00 前沒量體溫的人會先列為全天請假，量了之後自動改回出席</p>
+      <p style="font-size:12px;color:#888;margin-bottom:8px;">點名字選擇：正常出勤、全天請假或早退。9:00 前沒量體溫的人會先列為全天請假；有量體溫的人會自動取消請假（來了又要離開請用「早退」）</p>
       <div class="chips" id="staffChips"></div>
       <div id="tempRemind" style="font-size:13px;margin-top:8px;font-weight:600;"></div>
     </div>
@@ -1737,10 +1737,17 @@ function importStaffTemp(silent) {
     Object.keys(d.records || {}).forEach(function(n) { if (STAFF.indexOf(n) !== -1) reg[n] = true; });
     tempReg = reg;
     var changed = [], after9 = hhmm() >= TEMP_REMIND_AT;
+    STAFF.forEach(function(n) { // 體溫 APP 那邊清除了早退 → 這裡由 APP 帶入的早退也一起拿掉
+      var x = staffLeaveInfo[n];
+      if (x && x.type === '早退' && /工作人員體溫 APP/.test(x.note || '') && !(d.leaves || {})[n]) {
+        setLeave(n, null); changed.push(n + ' 早退已取消');
+        Object.keys(tempLeaveApplied).forEach(function(k) { if (k.indexOf(date + '|' + n + '|') === 0) delete tempLeaveApplied[k]; });
+      }
+    });
     STAFF.forEach(function(n) {
       var x = staffLeaveInfo[n];
-      if (reg[n]) { // 已量體溫：9:00 後才量也算出席，自動請假改回出席
-        if (x && x.auto) { setLeave(n, null); changed.push(n + ' 已量體溫，改為出席'); }
+      if (reg[n]) { // 已量體溫＝有來上班：全天請假一律取消，改為出席（早退不受影響）
+        if (x && x.type === '全天') { setLeave(n, null); changed.push(n + ' 已量體溫，取消請假'); }
         return;
       }
       // 9:00 前沒量體溫：先列為全天請假（同一人一天只自動設定一次，值周人員改過就不再覆蓋）
