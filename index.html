@@ -1380,6 +1380,7 @@ function isArrived(full) {
     return a === full || (a.length === 2 && full.slice(1) === a);
   });
 }
+var USER_CHECK_AT = '09:30'; // 服務使用者：交通車／晨光報到的體溫紀錄，9:30 後還沒有就亮紅框
 function isServiceUser(zone, name) {
   return zone !== '外聘' && STAFF.indexOf(name) === -1;
 }
@@ -1397,8 +1398,8 @@ function stateOf(zone, name) {
   if (isAbsent(name)) return 'leave';
   // 工作人員還沒量體溫：紅色虛線框「未到班」，提醒確認
   if (ev.staffRegOk && STAFF.indexOf(name) !== -1 && (ev.staffReg || []).indexOf(name) === -1 && (ev.staffPresent || []).indexOf(name) === -1) return 'notemp';
-  // 沒有交通車／晨光報到紀錄的服務使用者，預設未到班
-  if (ev.arrivedOk && isServiceUser(zone, name) && !isArrived(name)) return 'absent';
+  // 服務使用者沒有交通車／晨光報到的體溫紀錄：9:30 後以紅色虛線框「未到班？」提醒確認（9:30 前視為未確認）
+  if (ev.arrivedOk && isServiceUser(zone, name) && !isArrived(name)) return hhmm() >= USER_CHECK_AT ? 'notemp' : '';
   return '';
 }
 function nextState(zone, name) {
@@ -1453,7 +1454,10 @@ function renderEvac() {
   var sum = document.getElementById('evSummary');
   sum.innerHTML = '';
   if (noTemp.length) {
-    var warn = el('div', '⚠ 紅色虛線框的工作人員今天沒有量體溫，請確認是否到班：' + noTemp.join('、') + '（在現場就點一下改為已撤離）');
+    var ntStaff = noTemp.filter(function(n) { return STAFF.indexOf(n) !== -1; });
+    var ntUser = noTemp.filter(function(n) { return STAFF.indexOf(n) === -1; });
+    var warn = el('div', '⚠ 紅色虛線框的人員今天沒有體溫紀錄，請確認是否到班（在現場就點一下改為已撤離）' +
+      (ntUser.length ? '｜服務使用者：' + ntUser.join('、') : '') + (ntStaff.length ? '｜工作人員：' + ntStaff.join('、') : ''));
     warn.style.cssText = 'background:#fdecea;color:#c62828;border:2px dashed #c62828;border-radius:8px;padding:8px 10px;margin-bottom:8px;font-weight:700;font-size:14px';
     sum.appendChild(warn);
   }
@@ -1484,7 +1488,7 @@ function showSync() {
   if (!evLast) { bar.textContent = '讀取中…'; return; }
   var t = new Date(evLast).toLocaleTimeString('zh-TW', { hour12: false });
   var old = Object.keys(ev.marks).some(function(k) { return ev.marks[k].at && ev.marks[k].at.slice(0, 10) !== todayStr(); });
-  bar.textContent = (stale ? '⚠ 資料可能過時，' : '') + '同步於 ' + t + (ev.logSaved ? '・已扣除請假' : '・今日日誌未儲存，未扣請假') + (ev.arrivedOk ? '・未報到者預設未到班' : '・⚠ 讀不到交通車／晨光報到') + (old ? '・⚠ 含非今日紀錄，請按「重新清點」' : '');
+  bar.textContent = (stale ? '⚠ 資料可能過時，' : '') + '同步於 ' + t + (ev.logSaved ? '・已扣除請假' : '・今日日誌未儲存，未扣請假') + (ev.arrivedOk ? (hhmm() >= USER_CHECK_AT ? '・未報到者紅框提醒' : '・9:30 後未報到者會亮紅框') : '・⚠ 讀不到交通車／晨光報到') + (old ? '・⚠ 含非今日紀錄，請按「重新清點」' : '');
 }
 function applyEvac(data) {
   if (data.arrived === undefined) { data.arrived = ev.arrived; data.arrivedOk = ev.arrivedOk; } // 送出結果不含報到資料，沿用上次
